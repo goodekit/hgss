@@ -1,5 +1,18 @@
 import { generateAccessToken, paypal } from 'lib/paypal'
 
+jest.mock('hgss', () => ({
+  GLOBAL: { PAYPAL: { PAYPAL_API_URL: 'https://paypal.test' }, PRICES: { CURRENCY: 'AUD' } }
+}))
+
+beforeEach(() => {
+  jest.spyOn(global, 'fetch').mockImplementation(async url => {
+    if (url === 'https://paypal.test/v1/oauth2/token') return Response.json({ access_token: 'test-token' })
+    if (url === 'https://paypal.test/v2/checkout/orders') return Response.json({ id: 'test-order', status: 'CREATED' })
+    throw new Error('Unexpected PayPal URL')
+  })
+})
+afterEach(() => { jest.restoreAllMocks() })
+
 /**
  * generate token
  */
