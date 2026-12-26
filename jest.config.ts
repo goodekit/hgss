@@ -19,7 +19,7 @@ const config: Config = {
     '^query-string$'                   : '<rootDir>/__mocks__/query-string.ts'
   },
   moduleDirectories: ['node_modules', '<rootDir>'],
-  preset           : 'ts-jest',
+  transform        : { '^.+\\.tsx?$': ['ts-jest', { tsconfig: { jsx: 'react-jsx' } }] },
   setupFiles       : ['<rootDir>/jest.setup.ts']
 }
 

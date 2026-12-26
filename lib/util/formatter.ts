@@ -4,17 +4,9 @@ import { SystemLogger } from "lib/app-logger"
 const TAG    = "UTIL_FORMATTER"
 const LOCALE = GLOBAL.LOCALE.LANG_CODE as Intl.LocalesArgument  // default
 
-const _getUserLocale = () => {
-  try {
-    return  typeof window !== 'undefined' ?  navigator.language : LOCALE
-  } catch {
-    return LOCALE
-  }
-}
-
 const _createFormatter = () => {
   try {
-   const locale = new Intl.NumberFormat(_getUserLocale(), {
+   const locale = new Intl.NumberFormat(LOCALE, {
       currency             : GLOBAL.PRICES.CURRENCY,
       style                : 'currency',
       minimumFractionDigits: 2
@@ -78,6 +70,7 @@ export const formatId = (id: string): string  => {
 
 export const formatDateTime = (dateString: Date): {dateTime: string, date: string, time: string} => {
   const dateTimeOptions: Intl.DateTimeFormatOptions = {
+    timeZone: GLOBAL.LOCALE.TIME_ZONE,
     month : 'short',
     year  : 'numeric',
     day   : 'numeric',
@@ -86,14 +79,14 @@ export const formatDateTime = (dateString: Date): {dateTime: string, date: strin
     hour12: true
   }
   const dateOptions: Intl.DateTimeFormatOptions = {
+    timeZone: GLOBAL.LOCALE.TIME_ZONE,
     weekday: 'short',
     month  : 'short',
     year   : 'numeric',
-    day    : 'numeric',
-    minute : 'numeric',
-    hour12 : true
+    day    : 'numeric'
   }
   const timeOptions: Intl.DateTimeFormatOptions = {
+    timeZone: GLOBAL.LOCALE.TIME_ZONE,
     hour: 'numeric',
     minute: 'numeric',
     hour12: true

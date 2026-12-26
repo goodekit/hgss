@@ -15,7 +15,8 @@ export const GLOBAL = {
                           },
   NEXTAUTH_STRATEGY      : process.env.NEXTAUTH_STRATEGY || 'jwt',
   LOCALE                 : {
-                            LANG_CODE: process.env.NEXT_PUBLIC_LOCALE_VERSION,
+                            LANG_CODE: process.env.NEXT_PUBLIC_LOCALE_LANG_CODE || 'en-NZ',
+                            TIME_ZONE: process.env.NEXT_PUBLIC_TIME_ZONE || 'Pacific/Auckland',
                             LANG     : process.env.NEXT_PUBLIC_LOCALE_LANG
                             },
   USER_ROLES             : process.env.USER_ROLES && process.env.USER_ROLES.split(';') || ['user', 'admin'],

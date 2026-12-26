@@ -3,9 +3,8 @@
 import { FC } from 'react'
 import { en } from 'public/locale'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useTheme } from 'next-themes'
 import { Button } from 'component/ui'
-import { cn, formUrlQuery, KEY } from 'lib'
+import { cn, formUrlQuery } from 'lib'
 
 interface PaginationProps {
   page: number | string
@@ -15,8 +14,7 @@ interface PaginationProps {
 const Pagination: FC<PaginationProps> = ({ page, totalPages, urlParamName }) => {
   const router                 = useRouter()
   const searchParams           = useSearchParams()
-  const { theme, systemTheme } = useTheme()
-  const textControlColor       = theme === KEY.LIGHT ? 'text-black' : theme === KEY.DARK ? 'text-white' : systemTheme === KEY.LIGHT ? 'text-black' : 'text-white'
+  const textControlColor = 'text-black dark:text-white'
 
   const handleClick = (direction: 'prev' | 'next') => {
     const pageValue = direction === 'prev' ? Number(page) - 1 : Number(page) + 1
