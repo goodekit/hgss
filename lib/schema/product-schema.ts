@@ -1,12 +1,12 @@
 import { z } from 'zod'
 import { GLOBAL } from 'hgss'
-import { formatNumberWithDecimal, transl } from 'lib/util'
+import { transl } from 'lib/util'
 
 const { PRICE_MIN } = GLOBAL.PRICES
 
 export const currency = z
   .string()
-  .refine((num) => /^\d+(\.\d{2})?$/.test(formatNumberWithDecimal(Number(num))), transl('validation.price_format'))
+  .refine((num) => /^\d{1,10}(\.\d{1,2})?$/.test(num), transl('validation.price_format'))
 
 export const ProductSchema = z.object({
   name          : z.string().min(3, transl('validation.min_default', { field: 'Name', value: 3 })).max(50, transl('validation.max_default', { field: 'Name', value: 50 })),
@@ -16,7 +16,7 @@ export const ProductSchema = z.object({
   description   : z.string().min(3, transl('validation.min_default', { field: 'Description', value: 3 })).max(350,  transl('validation.max_default', { field: 'Description', value: 350 })),
   model         : z.string().nullable(),
   specifications: z.array(z.string()),
-  stock         : z.coerce.number(),
+  stock         : z.coerce.number().int().min(0).max(2147483647),
   images        : z.array(z.string()).min(1, transl('validation.min_image_default', { module: 'Product', value: 1 })),
   isFeatured    : z.boolean(),
   banner        : z.string().nullable(),

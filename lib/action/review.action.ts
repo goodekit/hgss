@@ -5,6 +5,8 @@ import { PATH_DIR } from 'hgss-dir'
 import { z } from 'zod'
 import { prisma } from 'db/prisma'
 import { auth } from 'auth'
+import { CACHE_KEY } from 'config/cache.config'
+import { invalidateCache } from 'lib/cache'
 import { revalidatePath } from 'next/cache'
 import { SystemLogger } from 'lib/app-logger'
 import { ReviewSchema } from 'lib/schema'
@@ -49,6 +51,7 @@ export async function createUpdateReview(data: z.infer<typeof ReviewSchema>) {
       await tx.product.update({ where: { id: review.productId }, data: { rating: averateRating._avg.rating || 0, numReviews: numReview }})
     })
 
+    await invalidateCache(CACHE_KEY.productById(product.id), CACHE_KEY.productBySlug(product.slug))
     revalidatePath(PATH_DIR.PRODUCT_VIEW(product.slug))
 
     return SystemLogger.response(en.success.review_updated, CODE.OK, TAG)

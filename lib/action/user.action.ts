@@ -41,59 +41,37 @@ export async function signInBasic(data: SignIn) {
       const ipHash              = crypto.createHash('sha256').update(rawIp).digest('hex')
       const REDIS_KEY           = `${GLOBAL.REDIS.KEY}${email}:${ipHash}`
 
-      await bcrypt.compare(password, user.password)
-
       const { SIGNIN_TTL, SIGNIN_ATTEMPT_MAX } = GLOBAL.LIMIT
       const now                                = new Date()
-      const blockThreshold                     = SIGNIN_ATTEMPT_MAX * 4
 
       if (user.isBlocked) {
         return SystemLogger.errorMessage(transl('error.account_locked'), CODE.FORBIDDEN, TAG)
       }
 
       const { isBlocked, secondsLeft } = await checkSignInThrottle(REDIS_KEY)
-      if (isBlocked) {
-        const minutes = Math.floor(secondsLeft / 60)
-        const seconds = secondsLeft % 60
-
-        if (!user.isBlocked && user.failedSignInAttempts >= blockThreshold) {
-          await prisma.user.update({ where: { email }, data: { isBlocked: true }})
-          return SystemLogger.errorMessage(transl('error.account_locked'), CODE.TOO_MANY_REQUESTS, TAG)
-        }
-        await prisma.user.update({
-          where: { email },
-          data : { failedSignInAttempts: { increment: 1 }, lastFailedAttempt: new Date() }
-        })
-        return SystemLogger.errorMessage(transl('error.too_many_attempt', { min: minutes, sec: seconds }), CODE.TOO_MANY_REQUESTS, TAG)
-      }
-
-      const withinDBWindow = user.failedSignInAttempts >= SIGNIN_ATTEMPT_MAX && user.lastFailedAttempt && now.getTime() - user.lastFailedAttempt.getTime() < SIGNIN_TTL
-
-      if (withinDBWindow) {
-        if (!user.isBlocked) {
-          await prisma.user.update({ where: { email }, data: { isBlocked: true } })
-        }
-        return SystemLogger.errorMessage(transl('error.account_locked'), CODE.TOO_MANY_REQUESTS, TAG)
+      const elapsed = user.lastFailedAttempt ? Math.floor((now.getTime() - user.lastFailedAttempt.getTime()) / 1000) : SIGNIN_TTL
+      const expired = elapsed >= SIGNIN_TTL
+      const remaining = user.failedSignInAttempts >= SIGNIN_ATTEMPT_MAX ? SIGNIN_TTL - elapsed : 0
+      if (isBlocked || remaining > 0) {
+        const wait = Math.max(secondsLeft, remaining)
+        return SystemLogger.errorMessage(transl('error.too_many_attempt', { min: Math.floor(wait / 60), sec: wait % 60 }), CODE.TOO_MANY_REQUESTS, TAG)
       }
 
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       const { password: _password, ...safeUSer } = user
       try {
         await signIn('credentials', { email, password, redirect: false })
-        await resetSignInAttempts(REDIS_KEY)
-        if (user) {
-          await prisma.user.update({ where: { email }, data: { failedSignInAttempts: 0, lastFailedAttempt: null }})
-        }
-        return SystemLogger.response(transl('success.sign_in_welcome_back', { name: safeUSer?.name ?? 'Mate' }), CODE.OK, TAG, '', safeUSer)
       } catch (error) {
         await incrementSignInAttempts(REDIS_KEY)
-        if (user) {
         await prisma.user.update({
           where: { email },
-          data : { failedSignInAttempts: { increment: 1 }, lastFailedAttempt: new Date() }
-        })}
+          data : { failedSignInAttempts: expired && user.failedSignInAttempts ? 1 : { increment: 1 }, lastFailedAttempt: new Date() }
+        })
         return SystemLogger.errorMessage(transl('error.invalid_credentials', { error: (error as AppError)?.message }), CODE.BAD_REQUEST, TAG)
       }
+      await resetSignInAttempts(REDIS_KEY)
+      await prisma.user.update({ where: { email }, data: { failedSignInAttempts: 0, lastFailedAttempt: null }})
+      return SystemLogger.response(transl('success.sign_in_welcome_back', { name: safeUSer?.name ?? 'Mate' }), CODE.OK, TAG, '', safeUSer)
 }
 
 /**
@@ -143,23 +121,17 @@ export async function signUpUser(data: SignUp) {
  * @returns {Promise<{ data: Array<User>, totalPages: number }>} A promise that resolves to an object containing the list of users and the total number of pages.
  */
 export async function getAllUsers({ limit = GLOBAL.PAGE_SIZE, page, query }: AppUser<number>) {
-  return cache({
-    key    : CACHE_KEY.users(page),
-    ttl    : CACHE_TTL.users,
-    fetcher: async () => {
-      const queryFilter: Prisma.UserWhereInput = query && query !== 'all' ? {
-        OR: [
-              { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
-              { email: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
-              { role: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
-            ]} : {}
-      const users = await prisma.user.findMany({ where: { ...queryFilter }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit })
-      const count = await prisma.user.count({ where: { ...queryFilter } })
+  const queryFilter: Prisma.UserWhereInput = query && query !== 'all' ? {
+    OR: [
+          { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
+          { email: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
+          { role: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
+        ]} : {}
+  const users = await prisma.user.findMany({ where: { ...queryFilter }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit })
+  const count = await prisma.user.count({ where: { ...queryFilter } })
 
-      const summary = { data: users, totalPages: Math.ceil(count / limit) }
-      return summary
-    }
-  })
+  const summary = { data: users, totalPages: Math.ceil(count / limit) }
+  return summary
 }
 
 
@@ -198,7 +170,7 @@ export async function updateUserAddress(address: ShippingAddress) {
     const parsedAddress = ShippingAddressSchema.parse({ ...address, address: `${currentUser.name}, ${address?.formattedAddress}` })
 
     await prisma.user.update({ where: { id: currentUser.id }, data: { address: parsedAddress }})
-    await invalidateCache(CACHE_KEY.userById(currentUser.id))
+    await invalidateCache(CACHE_KEY.userById(currentUser.id), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.SHIPPING)
     return SystemLogger.response(`${currentUser.name} address updated`, CODE.OK, TAG)
   } catch (error) {
@@ -241,7 +213,7 @@ export async function updateUserAccount(user: UpdateUser) {
     const currentUser = await prisma.user.findFirst({ where: { id: userId }})
     if (!currentUser) throw new Error(transl('error.user_not_found'))
     const updatedUser = await prisma.user.update({ where:{ id: currentUser.id }, data: { name: user.name, email: user.email, address: user?.address as ShippingAddress }})
-    await invalidateCache(CACHE_KEY.userById(currentUser.id))
+    await invalidateCache(CACHE_KEY.userById(currentUser.id), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.USER.ACCOUNT)
     return SystemLogger.response(transl('success.user_updated'), CODE.OK, TAG, '', updatedUser)
   } catch (error) {
@@ -262,7 +234,7 @@ export async function updateUser(data: UpdateUserAccount) {
     if (!user) throw new Error(transl('error.user_not_found'))
 
     const updatedUser = await prisma.user.update({ where:{ id: user.id }, data: { name: data.name, role: data.role }})
-    await invalidateCache(CACHE_KEY.userById(user.id))
+    await invalidateCache(CACHE_KEY.userById(user.id), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.USER_VIEW(user.id))
     return SystemLogger.response(transl('success.user_updated'), CODE.OK, TAG, '', updatedUser)
   } catch (error) {
@@ -287,7 +259,7 @@ export async function updateUser(data: UpdateUserAccount) {
 export async function deleteUser(userId: string) {
   try {
     await prisma.user.delete({ where: { id: userId } })
-    await invalidateCache(CACHE_KEY.userById(userId))
+    await invalidateCache(CACHE_KEY.userById(userId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.USER)
     return SystemLogger.response(transl('success.user_deleted'), CODE.OK, TAG)
   } catch (error) {

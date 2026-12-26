@@ -42,29 +42,23 @@ export async function getGalleryCount() {
  * representing the latest galleries.
  */
 export async function getAllGallery({ limit = GLOBAL.PAGE_SIZE_GALLERY, page, query, category, sort }: AppDocumentsFilters) {
- return cache({
-  key    : CACHE_KEY.galleries(page),
-  ttl    : CACHE_TTL.galleries,
-  fetcher: async () => {
-      const queryFilter: Prisma.GalleryWhereInput =
-      query && query !== KEY.ALL
-        ? {
-            OR: [{ title: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }]
-          }
-        : {}
+  const queryFilter: Prisma.GalleryWhereInput =
+    query && query !== KEY.ALL
+      ? {
+          OR: [{ title: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }]
+        }
+      : {}
 
-    const categoryFilter = category && category !== KEY.ALL ? { category } : {}
-    const gallery        = await prisma.gallery.findMany({
-      where  : { ...queryFilter, ...categoryFilter },
-      orderBy: sort === KEY.NEWEST ? { createdAt: 'desc' }: { createdAt: 'asc' },
-      skip   : (page - 1) * limit,
-      take   : limit
-    })
-    const count   = await prisma.gallery.count({ where: { ...queryFilter } })
-    const summary = { data: gallery, totalPages: Math.ceil(count / limit) }
-    return convertToPlainObject(summary)
-    }
+  const categoryFilter = category && category !== KEY.ALL ? { category } : {}
+  const gallery        = await prisma.gallery.findMany({
+    where  : { ...queryFilter, ...categoryFilter },
+    orderBy: sort === KEY.NEWEST ? { createdAt: 'desc' }: { createdAt: 'asc' },
+    skip   : (page - 1) * limit,
+    take   : limit
   })
+  const count   = await prisma.gallery.count({ where: { ...queryFilter, ...categoryFilter } })
+  const summary = { data: gallery, totalPages: Math.ceil(count / limit) }
+  return convertToPlainObject(summary)
 }
 
 export async function getGalleryById(galleryId: string) {
@@ -89,28 +83,22 @@ export async function getGalleryById(galleryId: string) {
  * representing the latest galleries.
  */
 export async function getAllGalleryItems({ limit = GLOBAL.PAGE_SIZE_GALLERY, page, query, sort, category }: AppDocumentsFilters) {
-  return cache({
-    key    : CACHE_KEY.galleryItems(page),
-    ttl    : CACHE_TTL.galleryItems,
-    fetcher: async () => {
-      const queryFilter: Prisma.GalleryItemWhereInput =
-        query && query !== KEY.ALL
-          ? {
-              OR: [{ title: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }]
-            } : {}
+  const queryFilter: Prisma.GalleryItemWhereInput =
+    query && query !== KEY.ALL
+      ? {
+          OR: [{ title: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }]
+        } : {}
 
-      const categoryFilter = category && category !== KEY.ALL ? { category }: {}
-      const galleryItems   = await prisma.galleryItem.findMany({
-        where  : { ...queryFilter, ...categoryFilter },
-        orderBy: sort === KEY.NEWEST ? { createdAt: 'desc' }: { createdAt: 'asc' },
-        skip   : (page - 1) * limit,
-        take   : limit
-      })
-      const count   = await prisma.galleryItem.count({ where: { ...queryFilter } })
-      const summary = { data: galleryItems, totalPages: Math.ceil(count / limit) }
-      return convertToPlainObject(summary)
-      }
+  const categoryFilter = category && category !== KEY.ALL ? { category }: {}
+  const galleryItems   = await prisma.galleryItem.findMany({
+    where  : { ...queryFilter, ...categoryFilter },
+    orderBy: sort === KEY.NEWEST ? { createdAt: 'desc' }: { createdAt: 'asc' },
+    skip   : (page - 1) * limit,
+    take   : limit
   })
+  const count   = await prisma.galleryItem.count({ where: { ...queryFilter, ...categoryFilter } })
+  const summary = { data: galleryItems, totalPages: Math.ceil(count / limit) }
+  return convertToPlainObject(summary)
 }
 
 export async function getGalleryItemById(galleryItemId: string) {

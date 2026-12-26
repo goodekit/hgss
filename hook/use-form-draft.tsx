@@ -14,7 +14,7 @@ export function useFormDraft<T extends FieldValues>(watch: UseFormWatch<T>, setV
     try {
       const values = JSON.parse(cached)
       Object.keys(values).forEach(k => {
-        if (!options?.excludeKeys?.includes(k as keyof T)) {
+        if (k !== "__submitted" && !options?.excludeKeys?.includes(k as keyof T)) {
           setValue(k as Path<T>, values[k])
         }})
     } catch (error) {
@@ -27,8 +27,12 @@ export function useFormDraft<T extends FieldValues>(watch: UseFormWatch<T>, setV
   const [debouncedValues] = useDebounce(values, 300)
 
   useEffect(() => {
+    if (values.__submitted) {
+      localStorage.removeItem(key as string)
+      return
+    }
     const valuesToSave = { ...debouncedValues }
     options?.excludeKeys?.forEach((k) => delete valuesToSave[k as string])
     localStorage.setItem(key as string, JSON.stringify(valuesToSave))
-  }, [debouncedValues, key, options?.excludeKeys])
+  }, [values.__submitted, debouncedValues, key, options?.excludeKeys])
 }

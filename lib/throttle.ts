@@ -1,5 +1,5 @@
 import { GLOBAL } from 'hgss'
-import redis from 'lib/redis'
+import { withRedis } from 'lib/redis'
 
 const MAX_ATTEMPTS   = GLOBAL.LIMIT.SIGNIN_ATTEMPT_MAX
 const WINDOW_SECONDS = GLOBAL.LIMIT.SIGNIN_TTL
@@ -10,7 +10,9 @@ const WINDOW_SECONDS = GLOBAL.LIMIT.SIGNIN_TTL
  * @returns An object indicating if blocked and wait time in seconds.
  */
 export async function checkSignInThrottle(key: string) {
-  const [attemptsStr, ttl] = await Promise.all([redis.get(key), redis.ttl(key)])
+  const result = await withRedis(redis => Promise.all([redis.get(key), redis.ttl(key)]))
+  if (!result) return { isBlocked: false, secondsLeft: 0 }
+  const [attemptsStr, ttl] = result
   const attempts           = parseInt(attemptsStr as string || '0', 10)
   const isBlocked          = attempts >= MAX_ATTEMPTS
   const secondsLeft        = isBlocked ? (ttl > 0 ? ttl : WINDOW_SECONDS) : 0
@@ -23,7 +25,7 @@ export async function checkSignInThrottle(key: string) {
  * @param key A unique throttle key (usually email or email+IP).
  */
 export async function incrementSignInAttempts(key: string) {
-  await redis.multi().incr(key).expire(key, WINDOW_SECONDS).exec()
+  await withRedis(redis => redis.multi().incr(key).expire(key, WINDOW_SECONDS).exec())
 }
 
 /**
@@ -31,5 +33,5 @@ export async function incrementSignInAttempts(key: string) {
  * @param key A unique throttle key (usually email or email+IP).
  */
 export async function resetSignInAttempts(key: string) {
-  await redis.del(key)
+  await withRedis(redis => redis.del(key))
 }

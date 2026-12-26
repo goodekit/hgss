@@ -1,5 +1,6 @@
 "use server"
 
+import { auth } from 'auth'
 import { GLOBAL } from 'hgss'
 import { PATH_DIR } from 'hgss-dir'
 import { Prisma } from '@prisma/client'
@@ -84,34 +85,29 @@ export async function deleteProductImage(args: ImageInput) {
  * @property {number} totalPages - The total number of pages.
  */
 export async function getAllProducts({ query, limit = GLOBAL.PAGE_SIZE, page, category, price, rating, sort }: AppProductsAction<number>) {
-  return cache({
-    key    : CACHE_KEY.products(page),
-    ttl    : CACHE_TTL.products,
-    fetcher: async () => {
-      const queryFilter: Prisma.ProductWhereInput = query && query       !== KEY.ALL ? { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter } : {}
-      const categoryFilter                        = category && category !== KEY.ALL ? { category } : {}
-      const priceFilter: Prisma.ProductWhereInput = price && price       !== KEY.ALL ? { price: { gte: Number(price.split('-')[0]), lte: Number(price.split('-')[1]) } } : {}
-      const ratingFilter                          = rating && rating     !== KEY.ALL ? { rating: { gte: Number(rating) } } : {}
+  const queryFilter: Prisma.ProductWhereInput = query && query       !== KEY.ALL ? { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter } : {}
+  const categoryFilter                        = category && category !== KEY.ALL ? { category } : {}
+  const priceFilter: Prisma.ProductWhereInput = price && price       !== KEY.ALL ? { price: { gte: Number(price.split('-')[0]), lte: Number(price.split('-')[1]) } } : {}
+  const ratingFilter                          = rating && rating     !== KEY.ALL ? { rating: { gte: Number(rating) } } : {}
 
-      const data = await prisma.product.findMany({
-        where: { ...queryFilter, ...categoryFilter, ...priceFilter, ...ratingFilter },
-        orderBy:
-          sort === KEY.LOWEST
-            ? { price: 'asc' }
-            : sort === KEY.HIGHEST
-              ? { price: 'desc' }
-              : sort === KEY.RATING
-                ? { rating: 'desc' }
-                : { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit
-      })
-      const count = await prisma.product.count({ where: { ...queryFilter } })
-
-      const summary = { data, totalPages: Math.ceil(count / limit) }
-      return convertToPlainObject(summary)
-    }
+  const where = { ...queryFilter, ...categoryFilter, ...priceFilter, ...ratingFilter }
+  const data = await prisma.product.findMany({
+    where,
+    orderBy:
+      sort === KEY.LOWEST
+        ? { price: 'asc' }
+        : sort === KEY.HIGHEST
+          ? { price: 'desc' }
+          : sort === KEY.RATING
+            ? { rating: 'desc' }
+            : { createdAt: 'desc' },
+    skip: (page - 1) * limit,
+    take: limit
   })
+  const count = await prisma.product.count({ where })
+
+  const summary = { data, totalPages: Math.ceil(count / limit) }
+  return convertToPlainObject(summary)
 }
 
   /**
@@ -149,14 +145,8 @@ export async function getProductBySlug(slug: string) {
  * each containing a category and the count of products in that category.
  */
 export async function getAllCategories() {
-  return cache({
-    key    : CACHE_KEY.categories,
-    ttl    : CACHE_TTL.categories,
-    fetcher: async () => {
-      const products = await prisma.product.groupBy({ by: ['category'], _count: true })
-      return products
-    }
-  })
+  const products = await prisma.product.groupBy({ by: ['category'], _count: true })
+  return products
 }
 
 /**
@@ -169,9 +159,10 @@ export async function getAllCategories() {
  */
 export async function createProduct(data: CreateProduct) {
   try {
+    if ((await auth())?.user?.role !== KEY.ADMIN) return SystemLogger.errorMessage(transl('error.user_not_authorized'), CODE.FORBIDDEN, TAG)
     const product    = ProductSchema.omit({ __submitted: true }).parse(data)
     const newProduct = await prisma.product.create({ data: product })
-    await invalidateCache(CACHE_KEY.productById(newProduct.id))
+    await invalidateCache(CACHE_KEY.productBySlug(newProduct.slug), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.PRODUCT)
     return SystemLogger.response(transl('success.product_created'), CODE.CREATED, TAG, '', product)
   } catch (error) {
@@ -189,12 +180,13 @@ export async function createProduct(data: CreateProduct) {
  */
 export async function updateProduct(data:UpdateProduct) {
   try {
+    if ((await auth())?.user?.role !== KEY.ADMIN) return SystemLogger.errorMessage(transl('error.user_not_authorized'), CODE.FORBIDDEN, TAG)
     const product       = UpdateProductSchema.omit({ __submitted: true }).parse(data)
     const productExists = await prisma.product.findFirst({ where: { id: product.id }})
     if (!productExists) throw new Error(transl('error.product_not_found'))
 
     const updatedProduct = await prisma.product.update({ where: {id: product.id }, data: product })
-    await invalidateCache(CACHE_KEY.productById(updatedProduct.id))
+    await invalidateCache(CACHE_KEY.productById(updatedProduct.id), CACHE_KEY.productBySlug(productExists.slug), CACHE_KEY.productBySlug(updatedProduct.slug), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.PRODUCT)
     return SystemLogger.response(transl('success.product_updated'), CODE.OK, TAG, '', product)
   } catch (error) {
@@ -211,8 +203,9 @@ export async function updateProduct(data:UpdateProduct) {
  */
 export async function deleteProduct(productId: string) {
   try {
-    await prisma.product.delete({ where: { id: productId } })
-    await invalidateCache(CACHE_KEY.productById(productId))
+    if ((await auth())?.user?.role !== KEY.ADMIN) return SystemLogger.errorMessage(transl('error.user_not_authorized'), CODE.FORBIDDEN, TAG)
+    const deleted = await prisma.product.delete({ where: { id: productId, OrderItem: { none: {} } } })
+    await invalidateCache(CACHE_KEY.productById(productId), CACHE_KEY.productBySlug(deleted.slug), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.PRODUCT)
     return SystemLogger.response(transl('success.product_deleted'), CODE.OK, TAG)
   } catch (error) {

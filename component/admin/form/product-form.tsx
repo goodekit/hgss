@@ -16,7 +16,7 @@ import { BannerUploadField, SpecificationField } from 'component/admin/custom-fi
 import { LoadingBtn } from 'component/shared/btn'
 import { RHFFormField, RHFFormDropzone, RHFCheckbox } from 'component/shared/rhf'
 import { LOCAL_STORAGE_KEY } from 'config/cache.config'
-import { capitalize, delay, transl } from 'lib/util'
+import { capitalize, transl } from 'lib/util'
 
 const ProductForm: FC<ProductForm> = ({ type, product, productId }) => {
   const { toast }              = useToast()
@@ -28,7 +28,6 @@ const ProductForm: FC<ProductForm> = ({ type, product, productId }) => {
   })
 
   const { control, formState, register, handleSubmit, watch, setValue } = form
-  const { errors }                                     = formState
   const images                                         = form.watch('images')
   const isFeatured                                     = form.watch('isFeatured')
   const banner                                         = form.watch('banner')
@@ -45,16 +44,11 @@ const ProductForm: FC<ProductForm> = ({ type, product, productId }) => {
   useCleanupUnsubmittedImages(form, 'images', '__submitted')
 
   const handleSlugify = () => {
-    form.setValue('slug', slugify(form.getValues('name'), { lower: true }))
+    form.setValue('slug', slugify(form.getValues('name'), { lower: true, strict: true }), { shouldDirty: true, shouldValidate: true })
   }
 
  const onSubmit: SubmitHandler<CreateProduct> = async (data) => {
-    if (Object.keys(errors).length > 0) {
-      toast({ variant: 'destructive', description: transl('error.fix_form_errors') })
-      return
-    }
     try {
-      await delay(500)
       if (type === 'create') {
         const response = await createProduct(data)
         if (!response.success) {
@@ -90,7 +84,7 @@ const ProductForm: FC<ProductForm> = ({ type, product, productId }) => {
   return (
     <Fragment>
       <Form {...form}>
-        <form method={'POST'} onSubmit={handleSubmit(onSubmit)} className="space-y-8">
+        <form method={'POST'} onSubmit={handleSubmit(onSubmit, () => toast({ variant: 'destructive', description: transl('error.fix_form_errors') }))} className="space-y-8">
           <div className={"flex flex-col md:flex-row gap-4"}>
             <RHFFormField control={control} name={'name'} formKey={'name'} withWrapper={false} />
             <RHFFormField

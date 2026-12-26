@@ -1,4 +1,4 @@
-import redis from 'lib/redis'
+import { withRedis } from 'lib/redis'
 import { transl } from 'lib/util'
 
 type CacheOptions<T> = {
@@ -25,20 +25,14 @@ export async function cache<T = unknown>({ key, ttl = 300, fetcher }: CacheOptio
   if (!key) {
     throw new Error(transl('error.invalid_cache_key', { key }))
   }
-  const cachedRaw = await redis.get(key)
-  if (cachedRaw && typeof cachedRaw === 'string' && cachedRaw.trim() !== '') {
-    try {
-        return JSON.parse(typeof cachedRaw === 'string' ? cachedRaw : '') as T
-    } catch (error) {
-        console.warn(`[cache] Failed to parse cached value for key "${key}":`, error)
-    }
-  }
+  const cached = await withRedis(redis => redis.get<T>(key))
+  if (cached != null) return cached
 
   const data = await fetcher()
-  await redis.set(key, JSON.stringify(data), { ex: ttl })
+  if (data != null) await withRedis(redis => redis.set(key, data, { ex: ttl }))
   return data
 }
 
-export async function invalidateCache(key: string) {
-  await redis.del(key)
+export async function invalidateCache(...keys: string[]) {
+  await withRedis(redis => redis.del(...keys))
 }

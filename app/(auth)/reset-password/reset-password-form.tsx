@@ -36,7 +36,7 @@ const ResetPasswordForm = ({ token, verifiedUserEmail }: { token: string, verifi
         form.setValue('email', verifiedUserEmail)
     }
     validateTokenAndPrefillEmail()
-  }, [token])
+  }, [token, form, verifiedUserEmail])
 
   const ResetPasswordButton = () => {
     return (

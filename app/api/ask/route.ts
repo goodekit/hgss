@@ -1,6 +1,6 @@
 import { GLOBAL } from 'hgss'
 import { NextResponse } from 'next/server'
-import redis from 'lib/redis'
+import { withRedis } from 'lib/redis'
 import { auth } from 'auth'
 import { prisma } from 'db'
 import { ContactAndEnquiriesSchema } from "lib/schema"
@@ -46,9 +46,12 @@ export async function POST(req: Request) {
     } else {
         const ip    = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown'
         const key   = CACHE_KEY.enquiriesLimit(ip)
-        const count = await redis.incr(key)
-        if (count === 1) {
-            await redis.expire(key, 3600)
+        const count = await withRedis(redis => redis.eval<number[], number>(
+            "local n = redis.call('INCR', KEYS[1]) if n == 1 then redis.call('EXPIRE', KEYS[1], 3600) end return n",
+            [key], []
+        ))
+        if (count === undefined) {
+            return NextResponse.json({ error: 'Enquiries temporarily unavailable. Please try again later.' }, { status: 503 })
         }
 
         if (count > GLOBAL.LIMIT.MAX_ALLOWED_ENQUIRY) {

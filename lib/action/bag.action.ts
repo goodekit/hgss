@@ -72,6 +72,12 @@ export async function addItemToBag(data: BagItem) {
     const product = await prisma.product.findFirst({ where: { id: item.productId } })
     if (!product) throw new Error(transl('error.product_not_found'))
 
+    if (item.qty < 1 || item.qty > product.stock) return RESPONSE.ERROR(`${product.name} out of stock`, CODE.BAD_REQUEST)
+    item.price = product.price.toString()
+    item.name = product.name
+    item.slug = product.slug
+    item.image = product.images[0] || item.image
+
     if (!bag) {
       const newBag = BagSchema.parse({
         userId,
@@ -90,19 +96,10 @@ export async function addItemToBag(data: BagItem) {
         if (product.stock < existItem.qty + item.qty) {
           return RESPONSE.ERROR(`${product.name} out of stock`, CODE.BAD_REQUEST)
         }
-        //increase qty
-        const foundItem = (bag.items as BagItem[]).find((x) => x.productId === item.productId)
-        if (foundItem) {
-          foundItem.qty = existItem.qty + 1
-        } else {
-          throw new Error(transl('error.no_existing_item'))
-        }
+        Object.assign(existItem, item, { qty: existItem.qty + item.qty })
       } else {
-        //still check stock
-        if (product.stock < 1) throw new Error(`${product.name} out of stock`)
         bag.items.push(item)
       }
-      // save to db whether with stock check or not
       await prisma.bag.update({
         where: { id: bag.id },
         data : { items: bag.items as Prisma.BagUpdateitemsInput[], ...calculatePrices(bag.items as BagItem[]) }

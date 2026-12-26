@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 'use client'
 
 import { FC, Fragment, useEffect, useState, useTransition } from 'react'

@@ -10,8 +10,8 @@ const config: Config = {
   coverageProvider: "v8",
   moduleNameMapper: {
     '^/(.*)$'                          : '<rootDir>/$1',
-    'hgss'                             : '<rootDir>/config/global.config.ts',
-    'hgss-dir'                         : '<rootDir>/config/dir/asset.ts',
+    '^hgss$'                           : '<rootDir>/config/global.config.ts',
+    '^hgss-dir$'                       : '<rootDir>/config/dir',    '^hgss-locale$'                    : '<rootDir>/public/locale',
     '^mailer$'                         : '<rootDir>/__mocks__/mailer.ts',
     '^next-auth$'                      : '<rootDir>/__mocks__/next-auth.ts',
     '^next-auth/providers/credentials$': '<rootDir>/__mocks__/next-auth-credentials.ts',

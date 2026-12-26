@@ -39,7 +39,7 @@ const TAG = 'ORDER.ACTION'
 export async function createOrder() {
   try {
     const session = await auth()
-    if (!session) throw new Error(transl('error.user_not_authenticated'))
+    if (!session?.user?.id) throw new Error(transl('error.user_not_authenticated'))
     const bag    = await getMyBag()
     const userId = session?.user?.id
     if (!userId) throw new Error(transl('error.user_not_found'))
@@ -77,7 +77,7 @@ export async function createOrder() {
         return createdOrder.id
     })
     if (!createdOrderId) throw new Error(transl('error.order_not_created'))
-    await invalidateCache(CACHE_KEY.orderById(createdOrderId))
+    await invalidateCache(CACHE_KEY.orderById(createdOrderId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ORDER)
     return SystemLogger.response(`${transl('success.order_created')} - ${createdOrderId}`, CODE.CREATED, TAG, PATH_DIR.ORDER_VIEW(createdOrderId))
   } catch (error) {
@@ -120,7 +120,7 @@ export async function createPayPalOrder(orderId: string) {
     if (order) {
       const paypalOrder = await paypal.createOrder(Number(order.totalPrice));
       await prisma.order.update({ where: { id: orderId }, data: { paymentResult: { id: paypalOrder.id, email_address: '', status: '', pricePaid: 0 }}})
-      await invalidateCache(CACHE_KEY.orderById(orderId))
+      await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary)
       return SystemLogger.response(transl('success.order_created'), CODE.CREATED, TAG, undefined, paypalOrder.id)
     } else {
       throw new Error(transl('error.order_not_found'))
@@ -157,7 +157,7 @@ export async function approvePayPalOrder(orderId: string, data: { orderID: strin
         pricePaid    : captureData.purchase_units[0]?.payments?.captures[0]?.amount?.value,
       }
     })
-    await invalidateCache(CACHE_KEY.orderById(orderId))
+    await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ORDER_VIEW(orderId))
    return SystemLogger.response(transl('success.order_paid'))
   } catch (error) {
@@ -182,12 +182,19 @@ export async function updateOrderToPaid({ orderId, paymentResult }: { orderId: s
   if (!order) throw new Error(transl('error.order_not_found'))
   if (order.isPaid) throw new Error(transl('error.order_paid'))
 
-  await prisma.$transaction(async (tx) => {
+  const productKeys = await prisma.$transaction(async (tx) => {
+    await tx.order.update({ where: { id: orderId, isPaid: false }, data: { isPaid: true, paidAt: new Date(), paymentResult }})
+    const keys: string[] = []
     for (const item of order.orderitems) {
-      await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: -item.qty }}})
+      const product = await tx.product.update({
+        where: { id: item.productId },
+        data: { stock: { decrement: item.qty } }
+      })
+      keys.push(CACHE_KEY.productById(product.id), CACHE_KEY.productBySlug(product.slug))
     }
-    await tx.order.update({ where: { id: orderId }, data: { isPaid: true, paidAt: new Date(), paymentResult }})
+    return keys
   })
+  await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary, ...productKeys)
   const updatedOrder = await prisma.order.findFirst({ where: { id: orderId }, include: { orderitems: true, user: { select: { name: true, email: true }} }})
   if (!updatedOrder) throw new Error(transl('error.order_not_found'))
 
@@ -205,19 +212,13 @@ export async function updateOrderToPaid({ orderId, paymentResult }: { orderId: s
 }
 
 export async function getMyOrders({ limit = GLOBAL.PAGE_SIZE, page }: AppPagination) {
-  return cache({
-    key    : CACHE_KEY.myOrders(page),
-    ttl    : CACHE_TTL.myOrders,
-    fetcher: async () => {
-      const session = await auth()
-      if (!session) throw new Error(transl('error.user_not_authenticated'))
-      const orders = await prisma.order.findMany({ where: { userId: session?.user?.id}, orderBy:{ createdAt:'desc' }, take: limit, skip: (page - 1) * limit })
+  const session = await auth()
+  if (!session?.user?.id) throw new Error(transl('error.user_not_authenticated'))
+  const orders = await prisma.order.findMany({ where: { userId: session?.user?.id}, orderBy:{ createdAt:'desc' }, take: limit, skip: (page - 1) * limit })
 
-      const dataCount = await prisma.order.count({ where: {userId: session?.user?.id }})
-      const summary   = { orders, totalPages: Math.ceil(dataCount / limit) }
-      return summary
-      }
-  })
+  const dataCount = await prisma.order.count({ where: {userId: session?.user?.id }})
+  const summary   = { orders, totalPages: Math.ceil(dataCount / limit) }
+  return summary
 }
 
 /**
@@ -264,22 +265,16 @@ return cache({
  * @returns {Promise<{ data: Order[], totalPages: number }>} A promise that resolves to an object containing the list of orders and the total number of pages.
  */
 export async function getAllOrders({ limit = GLOBAL.PAGE_SIZE, page, query }: AppOrdersAction<number>) {
- return cache({
-  key    : CACHE_KEY.orders(page),
-  ttl    : CACHE_TTL.orders,
-  fetcher: async () => {
-    const queryFilter: Prisma.OrderWhereInput = query && query !== 'all' ? {
-      OR: [
-            { paymentMethod: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
-            { user: { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }}
-          ]} : {}
-    const data      = await prisma.order.findMany({ where: { ...queryFilter }, orderBy: { createdAt: 'desc' }, take: limit, skip: (page - 1) * limit, include: { user: { select: { name: true }}} })
-    const dataCount = await prisma.order.count({ where: { ...queryFilter }})
+  const queryFilter: Prisma.OrderWhereInput = query && query !== 'all' ? {
+    OR: [
+          { paymentMethod: { contains: query, mode: 'insensitive' } as Prisma.StringFilter },
+          { user: { name: { contains: query, mode: 'insensitive' } as Prisma.StringFilter }}
+        ]} : {}
+  const data      = await prisma.order.findMany({ where: { ...queryFilter }, orderBy: { createdAt: 'desc' }, take: limit, skip: (page - 1) * limit, include: { user: { select: { name: true }}} })
+  const dataCount = await prisma.order.count({ where: { ...queryFilter }})
 
-    const summary   = { data, totalPages: Math.ceil( dataCount / limit ) }
-    return summary
-    }
-  })
+  const summary   = { data, totalPages: Math.ceil( dataCount / limit ) }
+  return summary
 }
 
 
@@ -293,7 +288,7 @@ export async function getAllOrders({ limit = GLOBAL.PAGE_SIZE, page, query }: Ap
 export async function deleteOrder(orderId: string) {
   try {
     await prisma.order.delete({ where: { id: orderId }})
-    await invalidateCache(CACHE_KEY.orderById(orderId))
+    await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ADMIN.ORDER)
     return SystemLogger.response(transl('success.order_deleted'), CODE.OK, TAG)
   } catch (error) {
@@ -315,7 +310,7 @@ export async function deleteOrder(orderId: string) {
 export async function updateCODOrderToPaid(orderId: string) {
   try {
     await updateOrderToPaid({ orderId })
-    await invalidateCache(CACHE_KEY.orderById(orderId))
+    await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ORDER_VIEW(orderId))
     return SystemLogger.response(transl('success.order_paid'))
   } catch (error) {
@@ -344,7 +339,7 @@ export async function updateOrderToDelivered(orderId: string) {
     if (!order) throw new Error(transl('error.order_not_found'))
     if (!order.isPaid) throw new Error(transl('error.order_not_paid'))
     await prisma.order.update({ where: { id: orderId}, data: { isDelivered: true, deliveredAt: new Date() }})
-    await invalidateCache(CACHE_KEY.orderById(orderId))
+    await invalidateCache(CACHE_KEY.orderById(orderId), CACHE_KEY.orderSummary)
     revalidatePath(PATH_DIR.ORDER_VIEW(orderId))
     return SystemLogger.response(transl('success.order_delivered'))
   } catch (error) {
